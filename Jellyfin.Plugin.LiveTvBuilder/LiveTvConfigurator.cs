@@ -35,8 +35,24 @@ public class LiveTvConfigurator
     /// </summary>
     public void Apply(PluginConfiguration cfg)
     {
-        var m3uUrl = BuildUrl(cfg, "m3u");
-        var epgUrl = BuildUrl(cfg, "epg");
+        // Built-in countries (e.g. Hungary) point straight at their public
+        // playlist/guide; everything else goes through the Live TV Builder API.
+        string m3uUrl;
+        string? epgUrl;
+        var tunerName = "Live TV Builder";
+        var builtIn = BuiltInSources.Resolve(cfg.Country, cfg.ProviderId);
+        if (builtIn != null)
+        {
+            m3uUrl = builtIn.M3uUrl;
+            epgUrl = builtIn.EpgUrl;
+            cfg.ProviderId = builtIn.Id;
+            tunerName = "Live TV Builder (" + BuiltInSources.FindCountry(cfg.Country)!.Name + ")";
+        }
+        else
+        {
+            m3uUrl = BuildUrl(cfg, "m3u");
+            epgUrl = BuildUrl(cfg, "epg");
+        }
 
         var options = (LiveTvOptions)_config.GetConfiguration("livetv");
 
@@ -53,7 +69,7 @@ public class LiveTvConfigurator
             Id = tunerId,
             Type = "m3u",
             Url = m3uUrl,
-            FriendlyName = "Live TV Builder"
+            FriendlyName = tunerName
         });
         options.TunerHosts = tuners.ToArray();
 
@@ -64,14 +80,20 @@ public class LiveTvConfigurator
             listings.RemoveAll(l => string.Equals(l.Id, cfg.ManagedListingsId, StringComparison.Ordinal));
         }
 
-        var listingsId = Guid.NewGuid().ToString("N");
-        listings.Add(new ListingsProviderInfo
+        // A lineup without a guide removes our previous guide and adds none.
+        var listingsId = string.Empty;
+        if (!string.IsNullOrEmpty(epgUrl))
         {
-            Id = listingsId,
-            Type = "xmltv",
-            Path = epgUrl,
-            EnableAllTuners = true
-        });
+            listingsId = Guid.NewGuid().ToString("N");
+            listings.Add(new ListingsProviderInfo
+            {
+                Id = listingsId,
+                Type = "xmltv",
+                Path = epgUrl,
+                EnableAllTuners = true
+            });
+        }
+
         options.ListingProviders = listings.ToArray();
 
         _config.SaveConfiguration("livetv", options);

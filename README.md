@@ -20,12 +20,31 @@ settings page inside Jellyfin, and the plugin wires up an **M3U tuner** + an
    and an `xmltv` ListingsProvider (replacing its own previous entries), then
    Jellyfin keeps them fresh on its normal guide-refresh schedule.
 
+## Built-in countries (Hungary)
+
+Some countries aren't covered by the Live TV Builder API yet. The plugin serves
+these itself from public community sources, defined in
+`Jellyfin.Plugin.LiveTvBuilder/BuiltInSources.cs`:
+
+| Country | Playlist (M3U tuner) | Guide (XMLTV) |
+|---|---|---|
+| Hungary (`HU`) | [iptv-org `countries/hu.m3u`](https://iptv-org.github.io/iptv/countries/hu.m3u), the same data [TV Garden](https://tvgarden.co/countries/hungary) shows | [epgshare01 `epg_ripper_HU1.xml.gz`](https://epgshare01.online/epgshare01/epg_ripper_HU1.xml.gz) |
+
+Pick **Hungary** in the country dropdown; postal code and language filters are
+hidden because they don't apply. Jellyfin reads the playlist on every guide
+refresh, so channels added to or removed from iptv-org show up automatically.
+Channels whose IDs don't match the guide can be matched by hand under
+**Dashboard → Live TV → Map channels**.
+
+To add another country, add an entry to `BuiltInSources.Countries`. Remove it
+once the API serves that country, since a built-in entry replaces the API's.
+
 ## Requirements
 
 - Jellyfin Server **12.2** (target ABI `12.2.0.0`).
 - .NET **10 SDK** (to build locally).
 
-Plugin **1.1.0.0** targets Jellyfin 12.2. Older Jellyfin 10.10 servers should
+Plugin **1.1.0.0** and later target Jellyfin 12.2. Older Jellyfin 10.10 servers should
 keep the previous plugin release. Back up your Jellyfin configuration before
 upgrading the server. The plugin identity and configuration fields are unchanged.
 

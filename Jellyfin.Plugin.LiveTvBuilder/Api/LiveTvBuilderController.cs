@@ -1,5 +1,8 @@
 using System;
+using System.Linq;
 using System.Net.Http;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Common.Configuration;
@@ -45,30 +48,96 @@ public class LiveTvBuilderController : ControllerBase
         Plugin.Instance!.Configuration.ApiBaseUrl.TrimEnd('/');
 
     /// <summary>
-    /// Proxy: returns the upstream supported-country list. Sourced live from the
-    /// API so a new country becomes selectable in the plugin with no plugin release.
+    /// Proxy: returns the upstream supported-country list (sourced live from the
+    /// API so a new country becomes selectable with no plugin release), with the
+    /// plugin's built-in countries merged in and flagged <c>builtIn: true</c>.
+    /// Falls back to US/CA/MX plus the built-ins if the API is unreachable.
     /// </summary>
     [HttpGet("Countries")]
     public async Task<ActionResult> GetCountries(CancellationToken cancellationToken)
     {
-        var url = $"{ApiBase}/api/countries";
-        var client = _httpClientFactory.CreateClient();
-        var body = await client
-            .GetStringAsync(url, cancellationToken)
-            .ConfigureAwait(false);
-        return Content(body, "application/json");
+        JsonObject root;
+        try
+        {
+            var url = $"{ApiBase}/api/countries";
+            var client = _httpClientFactory.CreateClient();
+            var body = await client
+                .GetStringAsync(url, cancellationToken)
+                .ConfigureAwait(false);
+            root = JsonNode.Parse(body) as JsonObject ?? new JsonObject();
+        }
+        catch (Exception ex) when ((ex is HttpRequestException or JsonException or TaskCanceledException)
+                                   && !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Live TV Builder: could not load countries from the API; using the fallback list.");
+            root = new JsonObject();
+        }
+
+        // Same fallback the config page used before: an unusable or empty
+        // upstream list still offers US/CA/MX.
+        if (root["countries"] is not JsonArray countries || countries.Count == 0)
+        {
+            countries = new JsonArray(
+                new JsonObject { ["code"] = "US", ["name"] = "United States" },
+                new JsonObject { ["code"] = "CA", ["name"] = "Canada" },
+                new JsonObject { ["code"] = "MX", ["name"] = "Mexico" });
+            root["countries"] = countries;
+        }
+
+        foreach (var builtIn in BuiltInSources.Countries)
+        {
+            // A built-in country replaces an upstream entry with the same code.
+            var existing = countries
+                .OfType<JsonObject>()
+                .Where(c => c["code"] is JsonValue code
+                            && code.TryGetValue<string>(out var s)
+                            && string.Equals(s, builtIn.Code, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var dup in existing)
+            {
+                countries.Remove(dup);
+            }
+
+            countries.Add(new JsonObject
+            {
+                ["code"] = builtIn.Code,
+                ["name"] = builtIn.Name,
+                ["builtIn"] = true
+            });
+        }
+
+        return Content(root.ToJsonString(), "application/json");
     }
 
     /// <summary>
     /// Proxy: returns the upstream provider list, scoped to a country when given.
     /// Country scoping matters because the download endpoints reject a
-    /// provider/country mismatch with HTTP 400.
+    /// provider/country mismatch with HTTP 400. Built-in countries are answered
+    /// locally, with the channel count read from the live playlist.
     /// </summary>
     [HttpGet("Providers")]
     public async Task<ActionResult> GetProviders(
         [FromQuery] string? country,
         CancellationToken cancellationToken)
     {
+        var builtInCountry = BuiltInSources.FindCountry(country);
+        if (builtInCountry != null)
+        {
+            var providers = new JsonArray();
+            foreach (var p in builtInCountry.Providers)
+            {
+                var count = await CountPlaylistChannels(p.M3uUrl, cancellationToken).ConfigureAwait(false);
+                providers.Add(new JsonObject
+                {
+                    ["id"] = p.Id,
+                    ["name"] = p.Name,
+                    ["channelCount"] = count
+                });
+            }
+
+            return Content(new JsonObject { ["providers"] = providers }.ToJsonString(), "application/json");
+        }
+
         var url = $"{ApiBase}/api/providers";
         if (!string.IsNullOrWhiteSpace(country))
         {
@@ -101,6 +170,30 @@ public class LiveTvBuilderController : ControllerBase
 
         _logger.LogInformation("Live TV Builder config applied for provider {ProviderId}", cfg.ProviderId);
         return Ok(new ApplyResult { Ok = true });
+    }
+
+    /// <summary>
+    /// Best-effort count of <c>#EXTINF</c> entries in a playlist, for the
+    /// "(N channels)" label. Returns null if the playlist can't be fetched in time.
+    /// </summary>
+    private async Task<int?> CountPlaylistChannels(string m3uUrl, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            var client = _httpClientFactory.CreateClient();
+            var body = await client.GetStringAsync(m3uUrl, timeout.Token).ConfigureAwait(false);
+            return body
+                .Split('\n')
+                .Count(line => line.TrimStart().StartsWith("#EXTINF", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException)
+                                   && !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Live TV Builder: could not read playlist {Url} to count channels.", m3uUrl);
+            return null;
+        }
     }
 }
 

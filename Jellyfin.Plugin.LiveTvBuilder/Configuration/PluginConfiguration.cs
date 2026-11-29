@@ -11,7 +11,10 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Base URL of the Live TV Builder API. Overridable for testing.</summary>
     public string ApiBaseUrl { get; set; } = "https://livetvbuilder.replit.app";
 
-    /// <summary>Country code: US | CA | MX.</summary>
+    /// <summary>
+    /// Country code: one served by the API (US | CA | MX) or a built-in one
+    /// from <see cref="BuiltInSources"/> (HU).
+    /// </summary>
     public string Country { get; set; } = "US";
 
     /// <summary>Postal / ZIP / CP code.</summary>

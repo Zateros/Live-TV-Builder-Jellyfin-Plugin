@@ -23,7 +23,7 @@
                     <select is="emby-select" id="ltbCountry" name="ltbCountry"></select>
                 </div>
 
-                <div class="inputContainer">
+                <div class="inputContainer" id="ltbPostalContainer">
                     <input is="emby-input" type="text" id="ltbPostal" label="Postal / ZIP code" />
                 </div>
 
@@ -32,6 +32,7 @@
                     <select is="emby-select" id="ltbProvider" name="ltbProvider"></select>
                 </div>
 
+                <div id="ltbLangContainer">
                 <div class="checkboxContainer">
                     <label>
                         <input is="emby-checkbox" type="checkbox" id="ltbLangEn" />
@@ -53,6 +54,14 @@
                 <div class="fieldDescription">
                     Leave all languages unchecked for no filter (all channels).
                 </div>
+                </div>
+
+                <p class="fieldDescription" id="ltbBuiltInNote" style="display:none;">
+                    This country's channels come straight from the public
+                    <a href="https://github.com/iptv-org/iptv" target="_blank" rel="noopener">iptv-org</a>
+                    playlist (the same list TV Garden shows), so no postal code or
+                    language filter is needed. Some free streams go offline from time to time.
+                </p>
 
                 <div>
                     <button is="emby-button" type="submit" class="raised button-submit block">
@@ -77,31 +86,49 @@
             return langs;
         }
 
-        // Country list is sourced live from the API so a new country becomes
-        // selectable here with no plugin release. Falls back to US/CA/MX if the
-        // call fails so the page is still usable offline.
+        // Countries flagged builtIn (e.g. Hungary) are served by the plugin from
+        // public playlists, so postal code and language filters don't apply.
+        var builtInCodes = {};
+        var fallbackCountries = [
+            { code: "US", name: "United States" },
+            { code: "CA", name: "Canada" },
+            { code: "MX", name: "Mexico" },
+            { code: "HU", name: "Hungary", builtIn: true }
+        ];
+
+        function renderCountries(select, countries, selectedCode) {
+            builtInCodes = {};
+            select.innerHTML = countries.map(function (c) {
+                if (c.builtIn) { builtInCodes[c.code] = true; }
+                return '<option value="' + c.code + '">' + c.name + "</option>";
+            }).join("");
+            if (selectedCode) { select.value = selectedCode; }
+        }
+
+        function updateBuiltInUi() {
+            var isBuiltIn = !!builtInCodes[document.querySelector("#ltbCountry").value];
+            document.querySelector("#ltbPostalContainer").style.display = isBuiltIn ? "none" : "";
+            document.querySelector("#ltbLangContainer").style.display = isBuiltIn ? "none" : "";
+            document.querySelector("#ltbBuiltInNote").style.display = isBuiltIn ? "" : "none";
+        }
+
+        // Country list is sourced live from the API (plus the plugin's built-in
+        // countries) so a new country becomes selectable here with no plugin
+        // release. Falls back to a fixed list if the call fails so the page is
+        // still usable offline.
         function loadCountries(selectedCode) {
             var select = document.querySelector("#ltbCountry");
             var url = ApiClient.getUrl("LiveTvBuilder/Countries");
             return ApiClient.getJSON(url).then(function (res) {
                 var countries = (res && res.countries) || [];
                 if (!countries.length) {
-                    countries = [
-                        { code: "US", name: "United States" },
-                        { code: "CA", name: "Canada" },
-                        { code: "MX", name: "Mexico" }
-                    ];
+                    countries = fallbackCountries;
                 }
-                select.innerHTML = countries.map(function (c) {
-                    return '<option value="' + c.code + '">' + c.name + "</option>";
-                }).join("");
-                if (selectedCode) { select.value = selectedCode; }
+                renderCountries(select, countries, selectedCode);
+                updateBuiltInUi();
             }, function () {
-                select.innerHTML =
-                    '<option value="US">United States</option>'
-                    + '<option value="CA">Canada</option>'
-                    + '<option value="MX">Mexico</option>';
-                if (selectedCode) { select.value = selectedCode; }
+                renderCountries(select, fallbackCountries, selectedCode);
+                updateBuiltInUi();
             });
         }
 
@@ -114,8 +141,9 @@
             return ApiClient.getJSON(url).then(function (res) {
                 var providers = (res && res.providers) || [];
                 select.innerHTML = providers.map(function (p) {
-                    return '<option value="' + p.id + '">'
-                        + p.name + " (" + p.channelCount + " channels)</option>";
+                    var count = (p.channelCount === null || p.channelCount === undefined)
+                        ? "" : " (" + p.channelCount + " channels)";
+                    return '<option value="' + p.id + '">' + p.name + count + "</option>";
                 }).join("");
                 if (selectedId) { select.value = selectedId; }
             });
@@ -144,6 +172,7 @@
 
         function onCountryChange() {
             document.querySelector("#ltbStatus").textContent = "";
+            updateBuiltInUi();
             loadProviders(document.querySelector("#ltbCountry").value, null);
         }
 
